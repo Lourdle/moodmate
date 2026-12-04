@@ -64,7 +64,11 @@ const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
 let entries = [];
 try { entries = JSON.parse(lsGet(KEY) || '[]').filter(e => e && e.ts); } catch (e) { entries = []; }
 const save = () => lsSet(KEY, JSON.stringify(entries));
-const dayKey = ts => { const d = new Date(ts); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); };
+const DAY_CUTOFF_H = 2;
+const dayDate = ts => new Date(ts - DAY_CUTOFF_H * 3600000);
+const keyOf = d => d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate();
+const dayKey = ts => keyOf(dayDate(ts));
+const logicalToday = (ts = Date.now()) => { const d = dayDate(ts); d.setHours(12, 0, 0, 0); return d; };
 const moodOf = v => MOODS.find(m => m.v === v) || MOODS[2];
 const esc = s => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const hasSample = () => entries.some(e => e.sample);
@@ -121,8 +125,8 @@ function stats() {
   const tc = triggerCounts(entries);
   const topT = Object.entries(tc).sort((a, b) => b[1] - a[1])[0];
   const days = new Set(entries.map(e => dayKey(e.ts)));
-  let streak = 0; const c = new Date();
-  while (days.has(dayKey(c.getTime()))) { streak++; c.setDate(c.getDate() - 1); }
+  let streak = 0; const c = logicalToday();
+  while (days.has(keyOf(c))) { streak++; c.setDate(c.getDate() - 1); }
   return { n, avg, streak, topM: topM ? +topM[0] : null, topT: topT ? topT[0] : null };
 }
 
@@ -181,7 +185,7 @@ function loadSampleData() {
 }
 
 function entryHtml(e) {
-  const m = moodOf(e.mood), d = new Date(e.ts);
+  const m = moodOf(e.mood), d = dayDate(e.ts);
   return `<div class="entry"><div class="e">${m.e}</div><div class="body">
     <div class="meta">${d.getMonth() + 1}月${d.getDate()}日 · ${m.n} · 强度 ${e.intensity}/10${e.sample ? ' · 示例' : ''}</div>
     ${e.triggers.length ? `<div class="mini-chips">${e.triggers.map(t => `<span>${esc(t)}</span>`).join('')}</div>` : ''}
@@ -191,6 +195,7 @@ function entryHtml(e) {
 
 function renderDiary() {
   const now = new Date();
+  const day = logicalToday();
   const wd = ['日', '一', '二', '三', '四', '五', '六'];
   const h = now.getHours();
   const greet = h < 6 ? '夜深了' : h < 11 ? '早上好' : h < 14 ? '中午好' : h < 18 ? '下午好' : '晚上好';
@@ -211,7 +216,7 @@ function renderDiary() {
     <button class="ghost" data-onboard-skip style="margin-top:10px">直接开始记录</button>
   </div>` : ''}
   <div class="card hero" style="background:${heroStyle(last ? last.mood : null)}">
-    <div class="date">${now.getMonth() + 1}月${now.getDate()}日 · 星期${wd[now.getDay()]}</div>
+    <div class="date">${day.getMonth() + 1}月${day.getDate()}日 · 星期${wd[day.getDay()]}</div>
     <div class="greet">${greet}，今天的你感觉如何？</div>
     <div class="mood-row">${MOODS.map(m => `<button class="mood-btn ${last && last.mood === m.v ? 'on' : ''}" data-mood="${m.v}"><span class="e">${m.e}</span>${m.n}</button>`).join('')}</div>
     <div class="hero-meta">连续记录 <b>${s.streak}</b> 天 · 已写下 <b>${s.n}</b> 条心情</div>
@@ -230,9 +235,10 @@ function renderDiary() {
 
 function trendChart() {
   const days = [];
+  const base = logicalToday();
   for (let i = 6; i >= 0; i--) {
-    const d = new Date(); d.setDate(d.getDate() - i);
-    const k = dayKey(d.getTime());
+    const d = new Date(base); d.setDate(d.getDate() - i);
+    const k = keyOf(d);
     const vals = entries.filter(e => dayKey(e.ts) === k).map(e => e.mood);
     days.push({ label: i === 0 ? '今天' : `${d.getMonth() + 1}/${d.getDate()}`, v: vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null });
   }
@@ -259,19 +265,19 @@ function moodBars() {
 }
 
 function heatmapHtml() {
-  const rangeStart = new Date(); rangeStart.setDate(rangeStart.getDate() - 29); rangeStart.setHours(0, 0, 0, 0);
-  const todayEnd = new Date(); todayEnd.setHours(23, 59, 59, 999);
+  const today = logicalToday();
+  const rangeStart = new Date(today); rangeStart.setDate(rangeStart.getDate() - 29);
   const gridStart = new Date(rangeStart);
   while (gridStart.getDay() !== 0) gridStart.setDate(gridStart.getDate() - 1);
-  const gridEnd = new Date();
+  const gridEnd = new Date(today);
   while (gridEnd.getDay() !== 6) gridEnd.setDate(gridEnd.getDate() + 1);
   const byDay = {};
   entries.forEach(e => { const k = dayKey(e.ts); (byDay[k] = byDay[k] || []).push(e.mood); });
-  const todayK = dayKey(Date.now());
+  const todayK = keyOf(today);
   let cells = '';
   for (let d = new Date(gridStart); d <= gridEnd; d.setDate(d.getDate() + 1)) {
-    const k = dayKey(d.getTime());
-    if (d < rangeStart || d > todayEnd) { cells += '<div class="hm-cell out"></div>'; continue; }
+    const k = keyOf(d);
+    if (d < rangeStart || d > today) { cells += '<div class="hm-cell out"></div>'; continue; }
     const ms = byDay[k];
     if (!ms) { cells += `<div class="hm-cell empty" title="${d.getMonth() + 1}月${d.getDate()}日 · 无记录"></div>`; continue; }
     const avg = ms.reduce((a, b) => a + b, 0) / ms.length;

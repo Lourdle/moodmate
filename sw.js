@@ -1,4 +1,4 @@
-const CACHE = 'moodcare-v1';
+const CACHE = 'moodcare-v2';
 const ASSETS = ['./', './index.html', './styles.css', './app.js', './manifest.webmanifest', './icon.svg'];
 
 self.addEventListener('install', e => {
